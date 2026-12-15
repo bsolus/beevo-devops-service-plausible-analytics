@@ -1,102 +1,112 @@
-import numberFormatter, {durationFormatter} from '../../util/number-formatter'
-
-export const METRIC_MAPPING = {
-  'Unique visitors (last 30 min)': 'visitors',
-  'Pageviews (last 30 min)': 'pageviews',
-  'Unique visitors': 'visitors',
-  'Visit duration': 'visit_duration',
-  'Total pageviews': 'pageviews',
-  'Visits': 'visits',
-  'Bounce rate': 'bounce_rate',
-  'Unique conversions': 'conversions',
-}
-
 export const METRIC_LABELS = {
-  'visitors': 'Visitors',
-  'pageviews': 'Pageviews',
-  'visits': 'Visits',
-  'bounce_rate': 'Bounce Rate',
-  'visit_duration': 'Visit Duration',
-  'conversions': 'Converted Visitors',
+  visitors: 'Visitors',
+  pageviews: 'Pageviews',
+  events: 'Total conversions',
+  views_per_visit: 'Views per visit',
+  visits: 'Visits',
+  bounce_rate: 'Bounce rate',
+  visit_duration: 'Visit duration',
+  conversions: 'Converted visitors',
+  conversion_rate: 'Conversion rate',
+  average_revenue: 'Average revenue',
+  total_revenue: 'Total revenue',
+  scroll_depth: 'Scroll depth',
+  time_on_page: 'Time on page'
 }
 
-export const METRIC_FORMATTER = {
-  'visitors': numberFormatter,
-  'pageviews': numberFormatter,
-  'visits': numberFormatter,
-  'bounce_rate': (number) => (`${number}%`),
-  'visit_duration': durationFormatter,
-  'conversions': numberFormatter,
+function plottable(dataArray) {
+  return dataArray?.map((value) => {
+    if (typeof value === 'object' && value !== null) {
+      // Revenue metrics are returned as objects with a `value` property
+      return value.value
+    }
+
+    return value || 0
+  })
 }
 
-export const LoadingState = {
-  loading: 'loading',
-  refreshing: 'refreshing',
-  loaded: 'loaded',
-  isLoadingOrRefreshing: function (state) { return [this.loading, this.refreshing].includes(state) },
-  isLoadedOrRefreshing: function (state) { return [this.loaded, this.refreshing].includes(state) }
-}
-
-const buildComparisonDataset = function(comparisonPlot, presentIndex) {
+const buildComparisonDataset = function (comparisonPlot) {
   if (!comparisonPlot) return []
 
-  let data = [...comparisonPlot]
-  if (presentIndex) {
-    const dashedPartIncludedIndex = presentIndex + 1
-    data = data.slice(0, dashedPartIncludedIndex)
-  }
-
-  return [{
-    data: data,
-    borderColor: 'rgba(60,70,110,0.2)',
-    pointBackgroundColor: 'rgba(60,70,110,0.2)',
-    pointHoverBackgroundColor: 'rgba(60, 70, 110)',
-    yAxisID: 'yComparison',
-  }]
+  return [
+    {
+      data: plottable(comparisonPlot),
+      borderColor: 'rgba(60,70,110,0.2)',
+      pointBackgroundColor: 'rgba(60,70,110,0.2)',
+      pointHoverBackgroundColor: 'rgba(60, 70, 110)',
+      yAxisID: 'yComparison'
+    }
+  ]
 }
 
-const buildDashedDataset = function(plot, presentIndex) {
+const buildDashedDataset = function (plot, presentIndex) {
   if (!presentIndex) return []
 
-  const dashedPart = plot.slice(presentIndex - 1, presentIndex + 1);
-  const dashedPlot = (new Array(presentIndex - 1)).concat(dashedPart)
+  const dashedPart = plot.slice(presentIndex - 1, presentIndex + 1)
+  const dashedPlot = new Array(presentIndex - 1).concat(dashedPart)
 
-  return [{
-    data: dashedPlot,
-    borderDash: [3, 3],
-    borderColor: 'rgba(101,116,205)',
-    pointHoverBackgroundColor: 'rgba(71, 87, 193)',
-    yAxisID: 'y',
-  }]
+  return [
+    {
+      data: plottable(dashedPlot),
+      borderDash: [3, 3],
+      borderColor: 'rgba(101,116,205)',
+      pointHoverBackgroundColor: 'rgba(71, 87, 193)',
+      yAxisID: 'y'
+    }
+  ]
 }
 
-const buildMainPlotDataset = function(plot, presentIndex) {
+const buildMainPlotDataset = function (plot, presentIndex) {
   const data = presentIndex ? plot.slice(0, presentIndex) : plot
 
-  return [{
-    data: data,
-    borderColor: 'rgba(101,116,205)',
-    pointBackgroundColor: 'rgba(101,116,205)',
-    pointHoverBackgroundColor: 'rgba(71, 87, 193)',
-    yAxisID: 'y',
-  }]
+  return [
+    {
+      data: plottable(data),
+      borderColor: 'rgba(101,116,205)',
+      pointBackgroundColor: 'rgba(101,116,205)',
+      pointHoverBackgroundColor: 'rgba(71, 87, 193)',
+      yAxisID: 'y'
+    }
+  ]
 }
 
-export const buildDataSet = (plot, comparisonPlot, present_index, ctx, label) => {
-  var gradient = ctx.createLinearGradient(0, 0, 0, 300);
-  var prev_gradient = ctx.createLinearGradient(0, 0, 0, 300);
-  gradient.addColorStop(0, 'rgba(101,116,205, 0.2)');
-  gradient.addColorStop(1, 'rgba(101,116,205, 0)');
-  prev_gradient.addColorStop(0, 'rgba(101,116,205, 0.075)');
-  prev_gradient.addColorStop(1, 'rgba(101,116,205, 0)');
+export const buildDataSet = (
+  plot,
+  comparisonPlot,
+  present_index,
+  ctx,
+  label
+) => {
+  var gradient = ctx.createLinearGradient(0, 0, 0, 300)
+  var prev_gradient = ctx.createLinearGradient(0, 0, 0, 300)
+  gradient.addColorStop(0, 'rgba(101,116,205, 0.2)')
+  gradient.addColorStop(1, 'rgba(101,116,205, 0)')
+  prev_gradient.addColorStop(0, 'rgba(101,116,205, 0.075)')
+  prev_gradient.addColorStop(1, 'rgba(101,116,205, 0)')
 
-  const defaultOptions = { label, borderWidth: 3, pointBorderColor: "transparent", pointHoverRadius: 4, backgroundColor: gradient, fill: true }
+  const defaultOptions = {
+    label,
+    borderWidth: 2,
+    pointBorderColor: 'transparent',
+    pointHoverRadius: 3,
+    backgroundColor: gradient,
+    fill: true
+  }
 
   const dataset = [
     ...buildMainPlotDataset(plot, present_index),
     ...buildDashedDataset(plot, present_index),
-    ...buildComparisonDataset(comparisonPlot, present_index)
+    ...buildComparisonDataset(comparisonPlot)
   ]
 
   return dataset.map((item) => Object.assign(item, defaultOptions))
+}
+
+export function hasMultipleYears(graphData) {
+  return (
+    graphData.labels
+      .filter((date) => typeof date === 'string')
+      .map((date) => date.split('-')[0])
+      .filter((value, index, list) => list.indexOf(value) === index).length > 1
+  )
 }

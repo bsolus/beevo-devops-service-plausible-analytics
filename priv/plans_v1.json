@@ -1,72 +1,152 @@
 [
   {
-    "limit":10000,
-    "monthly_cost":"$6",
-    "monthly_product_id":"558018",
-    "yearly_cost":"$48",
-    "yearly_product_id":"572810"
+    "kind": "growth",
+    "generation": 1,
+    "monthly_pageview_limit": 10000,
+    "monthly_product_id": "558018",
+    "yearly_product_id": "572810",
+    "site_limit": 50,
+    "team_member_limit": "unlimited",
+    "features": [
+      "goals",
+      "props",
+      "stats_api",
+      "shared_links"
+    ]
   },
   {
-    "limit":100000,
-    "monthly_cost":"$12",
-    "monthly_product_id":"558745",
-    "yearly_cost":"$96",
-    "yearly_product_id":"590752"
+    "kind": "growth",
+    "generation": 1,
+    "monthly_pageview_limit": 100000,
+    "monthly_product_id": "558745",
+    "yearly_product_id": "590752",
+    "site_limit": 50,
+    "team_member_limit": "unlimited",
+    "features": [
+      "goals",
+      "props",
+      "stats_api",
+      "shared_links"
+    ]
   },
   {
-    "limit":200000,
-    "monthly_cost":"$18",
-    "monthly_product_id":"597485",
-    "yearly_cost":"$144",
-    "yearly_product_id":"597486"
+    "kind": "growth",
+    "generation": 1,
+    "monthly_pageview_limit": 200000,
+    "monthly_product_id": "597485",
+    "yearly_product_id": "597486",
+    "site_limit": 50,
+    "team_member_limit": "unlimited",
+    "features": [
+      "goals",
+      "props",
+      "stats_api",
+      "shared_links"
+    ]
   },
   {
-    "limit":500000,
-    "monthly_cost":"$27",
-    "monthly_product_id":"597487",
-    "yearly_cost":"$216",
-    "yearly_product_id":"597488"
+    "kind": "growth",
+    "generation": 1,
+    "monthly_pageview_limit": 500000,
+    "monthly_product_id": "597487",
+    "yearly_product_id": "597488",
+    "site_limit": 50,
+    "team_member_limit": "unlimited",
+    "features": [
+      "goals",
+      "props",
+      "stats_api",
+      "shared_links"
+    ]
   },
   {
-    "limit":1000000,
-    "monthly_cost":"$48",
-    "monthly_product_id":"597642",
-    "yearly_cost":"$384",
-    "yearly_product_id":"597643"
+    "kind": "growth",
+    "generation": 1,
+    "monthly_pageview_limit": 1000000,
+    "monthly_product_id": "597642",
+    "yearly_product_id": "597643",
+    "site_limit": 50,
+    "team_member_limit": "unlimited",
+    "features": [
+      "goals",
+      "props",
+      "stats_api",
+      "shared_links"
+    ]
   },
   {
-    "limit":2000000,
-    "monthly_cost":"$69",
-    "monthly_product_id":"597309",
-    "yearly_cost":"$552",
-    "yearly_product_id":"597310"
+    "kind": "growth",
+    "generation": 1,
+    "monthly_pageview_limit": 2000000,
+    "monthly_product_id": "597309",
+    "yearly_product_id": "597310",
+    "site_limit": 50,
+    "team_member_limit": "unlimited",
+    "features": [
+      "goals",
+      "props",
+      "stats_api",
+      "shared_links"
+    ]
   },
   {
-    "limit":5000000,
-    "monthly_cost":"$99",
-    "monthly_product_id":"597311",
-    "yearly_cost":"$792",
-    "yearly_product_id":"597312"
+    "kind": "growth",
+    "generation": 1,
+    "monthly_pageview_limit": 5000000,
+    "monthly_product_id": "597311",
+    "yearly_product_id": "597312",
+    "site_limit": 50,
+    "team_member_limit": "unlimited",
+    "features": [
+      "goals",
+      "props",
+      "stats_api",
+      "shared_links"
+    ]
   },
   {
-    "limit":10000000,
-    "monthly_cost":"$150",
-    "monthly_product_id":"642352",
-    "yearly_cost":"$1200",
-    "yearly_product_id":"642354"
+    "kind": "growth",
+    "generation": 1,
+    "monthly_pageview_limit": 10000000,
+    "monthly_product_id": "642352",
+    "yearly_product_id": "642354",
+    "site_limit": 50,
+    "team_member_limit": "unlimited",
+    "features": [
+      "goals",
+      "props",
+      "stats_api",
+      "shared_links"
+    ]
   },
   {
-    "limit":20000000,
-    "monthly_cost":"$225",
-    "monthly_product_id":"642355",
-    "yearly_cost":"$1800",
-    "yearly_product_id":"642356"
+    "kind": "growth",
+    "generation": 1,
+    "monthly_pageview_limit": 20000000,
+    "monthly_product_id": "642355",
+    "yearly_product_id": "642356",
+    "site_limit": 50,
+    "team_member_limit": "unlimited",
+    "features": [
+      "goals",
+      "props",
+      "stats_api",
+      "shared_links"
+    ]
   },
   {
-    "limit":50000000,
-    "monthly_cost":"$330",
-    "monthly_product_id":"650652",
-    "yearly_cost":"$2640",
-    "yearly_product_id":"650653"
+    "kind": "growth",
+    "generation": 1,
+    "monthly_pageview_limit": 50000000,
+    "monthly_product_id": "650652",
+    "yearly_product_id": "650653",
+    "site_limit": 50,
+    "team_member_limit": "unlimited",
+    "features": [
+      "goals",
+      "props",
+      "stats_api",
+      "shared_links"
+    ]
   }
 ]

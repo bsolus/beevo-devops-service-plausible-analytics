@@ -1,55 +1,73 @@
 defmodule Plausible.Billing.SiteLocker do
   use Plausible.Repo
 
-  def check_sites_for(user) do
-    case Plausible.Billing.needs_to_upgrade?(user) do
-      {true, :grace_period_ended} ->
-        set_lock_status_for(user, true)
+  alias Plausible.Teams
 
-        if !user.grace_period.is_over do
-          send_grace_period_end_email(user)
-          Plausible.Auth.GracePeriod.end_changeset(user) |> Repo.update()
+  @type update_opt() :: {:send_email?, boolean()}
+
+  @type lock_reason() ::
+          :grace_period_ended_now
+          | :grace_period_ended_already
+          | :no_trial
+          | :no_active_subscription
+
+  @spec update_for(Teams.Team.t(), [update_opt()]) ::
+          {:locked, lock_reason()} | :unlocked
+  def update_for(team, opts \\ []) do
+    send_email? = Keyword.get(opts, :send_email?, true)
+    usage_mod = Keyword.get(opts, :usage_mod, Teams.Billing)
+
+    team = Teams.with_subscription(team)
+
+    case Teams.Billing.check_needs_to_upgrade(team, usage_mod) do
+      {:needs_to_upgrade, :grace_period_ended} ->
+        set_lock_status_for(team, true)
+
+        if team.grace_period.is_over != true do
+          Teams.end_grace_period(team)
+
+          send_grace_period_end_email(team, send_email?)
+
+          {:locked, :grace_period_ended_now}
+        else
+          {:locked, :grace_period_ended_already}
         end
 
-      {true, _} ->
-        set_lock_status_for(user, true)
+      {:needs_to_upgrade, reason} ->
+        if Teams.owned_sites_count(team) > 0 do
+          set_lock_status_for(team, true)
+          {:locked, reason}
+        else
+          set_lock_status_for(team, false)
+          :unlocked
+        end
 
-      _ ->
-        set_lock_status_for(user, false)
+      :no_upgrade_needed ->
+        set_lock_status_for(team, false)
+        :unlocked
     end
   end
 
-  def set_lock_status_for(user, status) do
-    site_ids =
-      Repo.all(
-        from s in Plausible.Site.Membership,
-          where: s.user_id == ^user.id,
-          where: s.role == :owner,
-          select: s.site_id
-      )
+  @spec set_lock_status_for(Teams.Team.t(), boolean()) :: :ok
+  def set_lock_status_for(team, status) do
+    query = from(t in Teams.Team, where: t.id == ^team.id)
 
-    site_q =
-      from(
-        s in Plausible.Site,
-        where: s.id in ^site_ids
-      )
+    {_, _} = Repo.update_all(query, set: [locked: status])
 
-    Repo.update_all(site_q, set: [locked: status])
+    :ok
   end
 
-  defp send_grace_period_end_email(user) do
-    {_, last_cycle} = Plausible.Billing.last_two_billing_cycles(user)
-    {_, last_cycle_usage} = Plausible.Billing.last_two_billing_months_usage(user)
-    suggested_plan = Plausible.Billing.Plans.suggested_plan(user, last_cycle_usage)
+  defp send_grace_period_end_email(team, true) do
+    team = Repo.preload(team, [:owners, :billing_members])
+    usage = Teams.Billing.monthly_pageview_usage(team)
+    suggested_volume = Plausible.Billing.Plans.suggest_volume(team, usage.last_cycle.total)
 
-    template =
-      PlausibleWeb.Email.dashboard_locked(
-        user,
-        last_cycle_usage,
-        last_cycle,
-        suggested_plan
-      )
-
-    Plausible.Mailer.send(template)
+    for recipient <- team.owners ++ team.billing_members do
+      recipient
+      |> PlausibleWeb.Email.dashboard_locked(team, usage, suggested_volume)
+      |> Plausible.Mailer.send()
+    end
   end
+
+  defp send_grace_period_end_email(_team, false), do: :ok
 end

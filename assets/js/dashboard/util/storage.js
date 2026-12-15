@@ -5,14 +5,14 @@
 const memStore = {}
 
 // https://stackoverflow.com/a/16427747
-function testLocalStorageAvailability(){
+function testLocalStorageAvailability() {
   try {
-    const testItem = 'test';
-    localStorage.setItem(testItem, testItem);
-    localStorage.removeItem(testItem);
-    return true;
-  } catch(e) {
-    return false;
+    const testItem = 'test'
+    localStorage.setItem(testItem, testItem)
+    localStorage.removeItem(testItem)
+    return true
+  } catch (_e) {
+    return false
   }
 }
 
@@ -33,3 +33,5 @@ export function getItem(key) {
     return memStore[key]
   }
 }
+
+export const getDomainScopedStorageKey = (key, domain) => `${key}__${domain}`

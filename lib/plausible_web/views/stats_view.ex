@@ -1,23 +1,22 @@
 defmodule PlausibleWeb.StatsView do
   use PlausibleWeb, :view
-
-  def base_domain do
-    PlausibleWeb.Endpoint.host()
-  end
+  use Plausible
 
   def plausible_url do
     PlausibleWeb.Endpoint.url()
   end
 
-  def large_number_format(n) do
+  def large_number_format(n, opts \\ []) do
+    k = if Keyword.get(opts, :capitalize_k?, false), do: "K", else: "k"
+
     cond do
       n >= 1_000 && n < 1_000_000 ->
         thousands = trunc(n / 100) / 10
 
         if thousands == trunc(thousands) || n >= 100_000 do
-          "#{trunc(thousands)}k"
+          "#{trunc(thousands)}" <> k
         else
-          "#{thousands}k"
+          "#{thousands}" <> k
         end
 
       n >= 1_000_000 && n < 1_000_000_000 ->
@@ -38,34 +37,17 @@ defmodule PlausibleWeb.StatsView do
           "#{billions}B"
         end
 
-      true ->
+      is_integer(n) ->
         Integer.to_string(n)
     end
   end
 
-  def bar(count, all, color \\ :blue) do
-    ~E"""
-    <div class="bg-<%= color %>-100" style="width: <%= bar_width(count, all) %>%; height: 30px"></div>
-    """
-  end
-
   def stats_container_class(conn) do
     cond do
-      conn.assigns[:embedded] && conn.assigns[:width] == "manual" -> ""
-      conn.assigns[:embedded] -> "max-w-screen-lg mx-auto"
-      !conn.assigns[:embedded] -> "container"
+      conn.assigns[:embedded] && conn.params["width"] == "manual" -> "px-6"
+      conn.assigns[:embedded] -> "max-w-screen-xl mx-auto px-6"
+      !conn.assigns[:embedded] -> "container print:max-w-full"
     end
-  end
-
-  defp bar_width(count, all) do
-    max =
-      Enum.max_by(all, fn
-        {_, count} -> count
-        {_, count, _} -> count
-      end)
-      |> elem(1)
-
-    count / max * 100
   end
 
   @doc """

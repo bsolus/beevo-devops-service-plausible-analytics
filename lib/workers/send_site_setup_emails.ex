@@ -14,62 +14,64 @@ defmodule Plausible.Workers.SendSiteSetupEmails do
 
   defp send_create_site_emails() do
     q =
-      from(s in Plausible.Auth.User,
-        left_join: se in "create_site_emails",
-        on: se.user_id == s.id,
-        where: is_nil(se.id),
+      from u in Plausible.Auth.User,
+        as: :user,
         where:
-          s.inserted_at > fragment("(now() at time zone 'utc') - '72 hours'::interval") and
-            s.inserted_at < fragment("(now() at time zone 'utc') - '48 hours'::interval"),
-        preload: :sites
-      )
+          not exists(
+            from tm in Plausible.Teams.Membership,
+              where: tm.user_id == parent_as(:user).id,
+              select: true
+          ),
+        where:
+          not exists(
+            from se in "create_site_emails",
+              where: se.user_id == parent_as(:user).id,
+              select: true
+          ),
+        where:
+          u.inserted_at > fragment("(now() at time zone 'utc') - '72 hours'::interval") and
+            u.inserted_at < fragment("(now() at time zone 'utc') - '48 hours'::interval")
 
     for user <- Repo.all(q) do
-      if Enum.empty?(user.sites) do
-        send_create_site_email(user)
-      end
+      send_create_site_email(user)
     end
   end
 
   defp send_setup_help_emails() do
     q =
-      from(s in Plausible.Site,
+      from(s in Plausible.Site.regular(),
         left_join: se in "setup_help_emails",
         on: se.site_id == s.id,
         where: is_nil(se.id),
-        where: s.inserted_at > fragment("(now() at time zone 'utc') - '72 hours'::interval")
+        where: s.inserted_at > fragment("(now() at time zone 'utc') - '72 hours'::interval"),
+        preload: [:owners, :team]
       )
 
     for site <- Repo.all(q) do
-      owner =
-        Plausible.Sites.owner_for(site)
-        |> Repo.preload(:subscription)
-
+      owners = site.owners
       setup_completed = Plausible.Sites.has_stats?(site)
-      hours_passed = Timex.diff(Timex.now(), site.inserted_at, :hours)
+      hours_passed = NaiveDateTime.diff(DateTime.utc_now(), site.inserted_at, :hour)
 
       if !setup_completed && hours_passed > 47 do
-        send_setup_help_email(owner, site)
+        send_setup_help_email(owners, site)
       end
     end
   end
 
   defp send_setup_success_emails() do
     q =
-      from(s in Plausible.Site,
+      from(s in Plausible.Site.regular(),
         left_join: se in "setup_success_emails",
         on: se.site_id == s.id,
         where: is_nil(se.id),
-        where: s.inserted_at > fragment("(now() at time zone 'utc') - '72 hours'::interval")
+        inner_join: t in assoc(s, :team),
+        where: s.inserted_at > fragment("(now() at time zone 'utc') - '72 hours'::interval"),
+        preload: [:owners, team: t]
       )
 
     for site <- Repo.all(q) do
-      owner =
-        Plausible.Sites.owner_for(site)
-        |> Repo.preload(:subscription)
-
       if Plausible.Sites.has_stats?(site) do
-        send_setup_success_email(owner, site)
+        send_setup_success_email(site)
       end
     end
   end
@@ -86,9 +88,11 @@ defmodule Plausible.Workers.SendSiteSetupEmails do
     ])
   end
 
-  defp send_setup_success_email(user, site) do
-    PlausibleWeb.Email.site_setup_success(user, site)
-    |> Plausible.Mailer.send()
+  defp send_setup_success_email(site) do
+    for owner <- site.owners do
+      PlausibleWeb.Email.site_setup_success(owner, site.team, site)
+      |> Plausible.Mailer.send()
+    end
 
     Repo.insert_all("setup_success_emails", [
       %{
@@ -98,9 +102,11 @@ defmodule Plausible.Workers.SendSiteSetupEmails do
     ])
   end
 
-  defp send_setup_help_email(user, site) do
-    PlausibleWeb.Email.site_setup_help(user, site)
-    |> Plausible.Mailer.send()
+  defp send_setup_help_email(users, site) do
+    for user <- users do
+      PlausibleWeb.Email.site_setup_help(user, site.team, site)
+      |> Plausible.Mailer.send()
+    end
 
     Repo.insert_all("setup_help_emails", [
       %{

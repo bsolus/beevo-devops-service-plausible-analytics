@@ -1,5 +1,7 @@
 defmodule PlausibleWeb.ErrorReportControllerTest do
   use PlausibleWeb.ConnCase, async: true
+  @moduletag :ee_only
+
   use Bamboo.Test
 
   import Phoenix.View
@@ -106,12 +108,11 @@ defmodule PlausibleWeb.ErrorReportControllerTest do
       text =
         email
         |> Map.fetch!(:html_body)
-        |> Floki.parse_document!()
-        |> Floki.text()
+        |> text()
 
       assert text =~ "Reported by: Alice Bob"
       assert text =~ "Sentry trace: some-trace"
-      assert text =~ "User feedback:\nhello world"
+      assert text =~ "User feedback: hello world"
     end
   end
 
@@ -135,7 +136,7 @@ defmodule PlausibleWeb.ErrorReportControllerTest do
           |> get("/")
 
         assert html = render_to_string(ErrorView, unquote(error) <> ".html", %{conn: conn})
-        text = html |> Floki.parse_document!() |> Floki.text()
+        text = text(html)
         assert text =~ "There has been a server error"
         assert text =~ "But don't worry, we're on it!"
 
@@ -143,26 +144,5 @@ defmodule PlausibleWeb.ErrorReportControllerTest do
         refute form_exists?(html, action_path)
       end
     end
-  end
-
-  defp form_exists?(html, action_path) do
-    element_exists?(html, "form[action=\"" <> action_path <> "\"]")
-  end
-
-  defp element_exists?(html, selector) do
-    html
-    |> find(selector)
-    |> Enum.empty?()
-    |> Kernel.not()
-  end
-
-  defp submit_button(html, form) do
-    find(html, "#{form} button[type=\"submit\"]")
-  end
-
-  defp find(html, value) do
-    html
-    |> Floki.parse_document!()
-    |> Floki.find(value)
   end
 end

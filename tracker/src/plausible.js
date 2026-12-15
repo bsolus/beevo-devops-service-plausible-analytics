@@ -1,160 +1,72 @@
-(function(){
-  'use strict';
+import { init as initEngagementTracking } from './engagement'
+import { init as initConfig, getOptionsWithDefaults, config } from './config'
+import { init as initCustomEvents } from './custom-events'
+import { init as initAutocapture } from './autocapture'
+import { track } from './track'
 
-  var location = window.location
-  var document = window.document
+function init(overrides) {
+  const options = getOptionsWithDefaults(overrides || {})
 
-  {{#if compat}}
-  var scriptEl = document.getElementById('plausible');
-  {{else}}
-  var scriptEl = document.currentScript;
-  {{/if}}
-  var endpoint = scriptEl.getAttribute('data-api') || defaultEndpoint(scriptEl)
-
-  function warn(reason) {
-    console.warn('Ignoring Event: ' + reason);
+  if (COMPILE_PLAUSIBLE_WEB && window.plausible && window.plausible.l) {
+    if (options.logging) {
+      console.warn('Plausible analytics script was already initialized, skipping init')
+    }
+    return
   }
 
-  function defaultEndpoint(el) {
-    {{#if compat}}
-    var pathArray = el.src.split( '/' );
-    var protocol = pathArray[0];
-    var host = pathArray[2];
-    return protocol + '//' + host  + '/api/event';
-    {{else}}
-    return new URL(el.src).origin + '/api/event'
-    {{/if}}
+  initConfig(options)
+
+  initEngagementTracking()
+
+  if (!COMPILE_MANUAL || (COMPILE_CONFIG && config.autoCapturePageviews)) {
+    initAutocapture(track)
+  }
+
+  if (COMPILE_PLAUSIBLE_WEB || COMPILE_PLAUSIBLE_NPM || COMPILE_OUTBOUND_LINKS || COMPILE_FILE_DOWNLOADS || COMPILE_TAGGED_EVENTS) {
+    initCustomEvents()
   }
 
 
-  function trigger(eventName, options) {
-    {{#unless local}}
-    if (/^localhost$|^127(\.[0-9]+){0,2}\.[0-9]+$|^\[::1?\]$/.test(location.hostname) || location.protocol === 'file:') return warn('localhost');
-    if (window._phantom || window.__nightmare || window.navigator.webdriver || window.Cypress) return;
-    {{/unless}}
-    try {
-      if (window.localStorage.plausible_ignore === 'true') {
-        return warn('localStorage flag')
-      }
-    } catch (e) {
-      return warn(e)
-    }
-    {{#if exclusions}}
-    var dataIncludeAttr = scriptEl && scriptEl.getAttribute('data-include')
-    var dataExcludeAttr = scriptEl && scriptEl.getAttribute('data-exclude')
-
-    if (eventName === 'pageview') {
-      var isIncluded = !dataIncludeAttr || (dataIncludeAttr && dataIncludeAttr.split(',').some(pathMatches))
-      var isExcluded = dataExcludeAttr && dataExcludeAttr.split(',').some(pathMatches)
-
-      if (!isIncluded || isExcluded) return warn('exclusion rule')
+  if (COMPILE_PLAUSIBLE_WEB || COMPILE_PLAUSIBLE_LEGACY_VARIANT) {
+    // Call `track` for any events that were queued via plausible('event') before `init` was called
+    var queue = (window.plausible && window.plausible.q) || []
+    for (var i = 0; i < queue.length; i++) {
+      track.apply(this, queue[i])
     }
 
-    function pathMatches(wildcardPath) {
-      var actualPath = location.pathname
+    window.plausible = track
+    window.plausible.init = init
+    window.plausible.v = COMPILE_TRACKER_SCRIPT_VERSION
 
-      {{#if hash}}
-      actualPath += location.hash
-      {{/if}}
-
-      return actualPath.match(new RegExp('^' + wildcardPath.trim().replace(/\*\*/g, '.*').replace(/([^\.])\*/g, '$1[^\\s\/]*') + '\/?$'))
-    }
-    {{/if}}
-
-    var payload = {}
-    payload.n = eventName
-    {{#if manual}}
-    payload.u = options && options.u ? options.u : location.href
-    {{else}}
-    payload.u = location.href
-    {{/if}}
-    payload.d = scriptEl.getAttribute('data-domain')
-    payload.r = document.referrer || null
-    if (options && options.meta) {
-      payload.m = JSON.stringify(options.meta)
-    }
-    if (options && options.props) {
-      payload.p = options.props
+    if (COMPILE_PLAUSIBLE_WEB) {
+      window.plausible.s = config.lib
     }
 
-    {{#if dimensions}}
-    var dimensionAttributes = scriptEl.getAttributeNames().filter(function (name) {
-      return name.substring(0, 6) === 'event-'
-    })
-
-    var props = payload.p || {}
-
-    dimensionAttributes.forEach(function(attribute) {
-      var propKey = attribute.replace('event-', '')
-      var propValue = scriptEl.getAttribute(attribute)
-      props[propKey] = props[propKey] || propValue
-    })
-
-    payload.p = props
-    {{/if}}
-
-    {{#if hash}}
-    payload.h = 1
-    {{/if}}
-
-    var request = new XMLHttpRequest();
-    request.open('POST', endpoint, true);
-    request.setRequestHeader('Content-Type', 'text/plain');
-
-    request.send(JSON.stringify(payload));
-
-    request.onreadystatechange = function() {
-      if (request.readyState === 4) {
-        options && options.callback && options.callback()
-      }
-    }
+    window.plausible.l = true
   }
 
-  var queue = (window.plausible && window.plausible.q) || []
-  window.plausible = trigger
-  for (var i = 0; i < queue.length; i++) {
-    trigger.apply(this, queue[i])
+  // Bind to window to be detectable by the verifier tool
+  // This is done in a 'safe' way to avoid breaking the page if window is frozen or running without window
+  if (COMPILE_PLAUSIBLE_NPM && config.bindToWindow && typeof window !== 'undefined') {
+    window.plausible = track
+    window.plausible.s = 'npm'
+    window.plausible.v = COMPILE_TRACKER_SCRIPT_VERSION
+    window.plausible.l = true
+  }
+}
+
+if (COMPILE_PLAUSIBLE_WEB) {
+  window.plausible = (window.plausible || {})
+
+  if (plausible.o) {
+    init(plausible.o)
   }
 
-  {{#unless manual}}
-    var lastPage;
+  plausible.init = init
+} else if (COMPILE_PLAUSIBLE_LEGACY_VARIANT) {
+  // Legacy variants automatically initialize based compile variables
+  init()
+}
 
-    function page() {
-      {{#unless hash}}
-      if (lastPage === location.pathname) return;
-      {{/unless}}
-      lastPage = location.pathname
-      trigger('pageview')
-    }
-
-    {{#if hash}}
-    window.addEventListener('hashchange', page)
-    {{else}}
-    var his = window.history
-    if (his.pushState) {
-      var originalPushState = his['pushState']
-      his.pushState = function() {
-        originalPushState.apply(this, arguments)
-        page();
-      }
-      window.addEventListener('popstate', page)
-    }
-    {{/if}}
-
-    function handleVisibilityChange() {
-      if (!lastPage && document.visibilityState === 'visible') {
-        page()
-      }
-    }
-
-    if (document.visibilityState === 'prerender') {
-      document.addEventListener('visibilitychange', handleVisibilityChange);
-    } else {
-      page()
-    }
-  {{/unless}}
-
-  {{#if (any outbound_links file_downloads tagged_events)}}
-  {{> customEvents}}
-  {{/if}}
-})();
+// In npm module, we export the init and track functions
+// export { init, track, DEFAULT_FILE_TYPES }
