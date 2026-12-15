@@ -9,6 +9,7 @@ Community Edition (AGPL) mais as alterações abaixo. A versão de base está em
 | --- | --- |
 | `lib/beevo/routes.ex` | Rotas `/api/v1/full/stats/*`: endpoints do dashboard acessíveis com API key |
 | `lib/beevo/full_stats_compat.ex` | Mantém o formato antigo de pedidos e respostas nessas rotas |
+| `lib/beevo/sites_controller.ex`, `authorize_sites_api.ex` | Registo de projetos por API: consultar site, criar site, criar goals |
 | `lib/plausible_web/router.ex` | Uma linha: `use Beevo.Routes` |
 | `tracker/src/track.js` | Não regista eventos quando o `localStorage` está inacessível |
 | `test/beevo/` | Testes do contrato usado pelos nossos projetos |
@@ -68,20 +69,25 @@ Variáveis de ambiente que deixaram de existir: `DISABLE_AUTH`, `SITE_LIMIT`,
 
 ## Breaking changes da v3 para os nossos projetos
 
-### Por resolver: criação automática de sites e goals
+### Registo de projetos (`/api/v1/sites`)
 
-`/api/v1/sites*` passou a ser exclusiva da Enterprise e responde 404. O `Preload.php` do
-`beevo-cms-app-analytics` usa-a (`getSites`, `createSite`, `registerGoals`). Sites
-existentes continuam a funcionar, mas **projetos novos não ficam registados** e os
-eventos deles são descartados.
+A API de sites passou a ser exclusiva da Enterprise. Repusemos só o que o `Preload.php`
+do `beevo-cms-app-analytics` usa:
 
-Não há erro nem log: o 404 vem em HTML, `handleResponse()` devolve `null` sem lançar
-exceção, e o `Preload` conclui que o site já existe. Até haver solução, criar o site e os
-goals `added_product`, `checkout_page`, `process_payment` e `order_confirmed` à mão no
-dashboard.
+| Endpoint | Método em `PlausibleIntegration.php` |
+| --- | --- |
+| `GET /api/v1/sites/:domínio` | `getSites` |
+| `POST /api/v1/sites` | `createSite` |
+| `PUT /api/v1/sites/goals` | `registerGoals` |
 
-Também já não é possível criar chaves com o scope `sites:provision:*`. As existentes
-continuam a servir para ler estatísticas.
+Continuam sem existir: apagar sites e goals, e criar shared links por API.
+
+É preciso uma chave com o scope `sites:provision:*`. As que existem continuam a servir,
+mas o dashboard já não permite criar novas. Para criar uma (a chave só é mostrada aqui):
+
+```bash
+bin/plausible rpc 'alias Plausible.{Auth, Repo}; u = Repo.get_by!(Auth.User, email: "EMAIL"); {:ok, k} = %Auth.ApiKey{} |> Auth.ApiKey.changeset(nil, %{name: "beevo", user_id: u.id, scopes: ["sites:provision:*"]}) |> Repo.insert(); IO.puts(k.key)'
+```
 
 ### Resolvidos pela camada de compatibilidade
 
@@ -121,7 +127,7 @@ tudo o que os nossos projetos pedem a `/api/v1/full/stats`.
 | `getStatsGoalProperty` | `event:props:<nome>` com filtro `event:goal` |
 
 Com `beevo-cms-app-analytics` e `beevo-saas-plugin-extends` migrados para essa API,
-`lib/beevo/` e a linha no router podem ser apagados.
+as rotas `/api/v1/full/stats` e o `full_stats_compat.ex` podem ser apagados.
 
-Sem equivalente oficial na Community Edition: criar sites por API, e a alteração ao
+Sem equivalente oficial na Community Edition: criar sites por API (daí a nossa), e a alteração ao
 tracker.

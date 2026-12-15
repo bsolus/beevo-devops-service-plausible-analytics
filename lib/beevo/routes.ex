@@ -6,9 +6,17 @@ defmodule Beevo.Routes do
   `/api/v1/full/stats/*` exposes the dashboard's internal stats endpoints to
   API key holders. `Beevo.FullStatsCompat` keeps the request and response
   format our clients were written against.
+
+  `/api/v1/sites` lets our projects register themselves. Enterprise Edition
+  builds have upstream's own version of it, so ours is left out there.
   """
+  use Plausible
 
   defmacro __using__(_opts) do
+    [full_stats_routes(), on_ce(do: sites_routes(), else: nil)]
+  end
+
+  defp full_stats_routes do
     quote do
       pipeline :beevo_full_stats do
         plug :accepts, ["json"]
@@ -44,6 +52,25 @@ defmodule Beevo.Routes do
         get "/conversions", StatsController, :conversions
         get "/property/:prop_key", StatsController, :custom_prop_values
         get "/suggestions/:filter_name", StatsController, :filter_suggestions
+      end
+    end
+  end
+
+  on_ce do
+    defp sites_routes do
+      quote do
+        pipeline :beevo_sites do
+          plug :accepts, ["json"]
+          plug Beevo.AuthorizeSitesAPI
+        end
+
+        scope "/api/v1/sites", Beevo do
+          pipe_through :beevo_sites
+
+          post "/", SitesController, :create
+          put "/goals", SitesController, :create_goal
+          get "/:site_id", SitesController, :get
+        end
       end
     end
   end
