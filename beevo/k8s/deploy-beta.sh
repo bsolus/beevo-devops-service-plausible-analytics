@@ -3,6 +3,9 @@
 #
 #   KUBECONFIG=~/.kube/beevo-workloads.yaml beevo/k8s/deploy-beta.sh [tag]
 #
+# Na primeira vez, indicar em ALLOW_IPS quem pode aceder (CIDRs separados por
+# vírgulas). Depois disso, mantém-se o valor que está no cluster.
+#
 # Sem tag, usa a imagem que o workflow "Beevo image" publicou para o commit atual.
 set -eu
 
@@ -10,6 +13,9 @@ cd "$(dirname "$0")"
 k() { kubectl --context "${KUBE_CONTEXT:-beevo-workloads}" "$@"; }
 ns=plausible-beta
 tag=${1:-$(cat ../UPSTREAM_VERSION)-$(git rev-parse --short=7 HEAD)}
+allow=${ALLOW_IPS:-$(k -n "$ns" get ingress plausible --ignore-not-found \
+  -o 'jsonpath={.metadata.annotations.nginx\.ingress\.kubernetes\.io/whitelist-source-range}')}
+: "${allow:?indicar ALLOW_IPS, por exemplo ALLOW_IPS=203.0.113.4/32}"
 
 k get namespace "$ns" >/dev/null 2>&1 || k create namespace "$ns"
 
@@ -33,4 +39,4 @@ stringData:
 SECRET
 fi
 
-sed "s/__TAG__/$tag/" beta.yaml | k apply -f -
+sed "s/__TAG__/$tag/; s#__ALLOW_IPS__#$allow#" beta.yaml | k apply -f -

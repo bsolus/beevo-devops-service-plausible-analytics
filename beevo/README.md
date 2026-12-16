@@ -51,6 +51,10 @@ com a imagem do commit atual, ou com a tag indicada:
 KUBECONFIG=~/.kube/beevo-workloads.yaml beevo/k8s/deploy-beta.sh [tag]
 ```
 
+Na primeira instalação, indicar também quem pode aceder, por exemplo
+`ALLOW_IPS=203.0.113.4/32`. O beta tem uma cópia dos dados de produção: só aceita esses
+IPs e não consegue enviar emails.
+
 A imagem é pública, como o repositório: não é preciso nenhum secret para a descarregar.
 
 ## Passar a produção da versão de 2023 para a v3.2.2
@@ -59,18 +63,30 @@ A base anterior era um commit de março de 2023, entre a v1.5.1 e a v2.0.0. **N�
 diretamente para a v3.2.2**: os eventos mudaram para as tabelas `events_v2` e
 `sessions_v2`, e os dados antigos só são copiados por uma migração manual da v2.0.0.
 
-Ensaiar primeiro numa cópia.
+Ensaiado em dezembro de 2026 com uma cópia da produção (194 milhões de eventos, 128
+sites). Visitantes, pageviews, rejeição, duração e conversões ficaram iguais nos sites e
+meses comparados; as visitas variam cerca de 1%, porque a v3 as conta de outra forma.
 
 1. Backup dos volumes do Postgres e do ClickHouse. Espaço livre: pelo menos 2x o do
-   ClickHouse.
-2. `plausible/analytics:v2.0.0` com ClickHouse 22.6 ou superior. Com a app a correr:
-   `bin/plausible rpc Plausible.DataMigration.NumericIDs.run`. Confirmar o histórico no
-   dashboard antes de avançar.
-3. `ghcr.io/plausible/community-edition:v2.1.5` com ClickHouse 24.3. Retirar
-   `db init-admin` do comando de arranque e definir `TOTP_VAULT_KEY`
+   ClickHouse (no ensaio, 8,4 GB passaram a 16 GB, por ficarem as tabelas antigas).
+2. `plausible/analytics:v2.0.0` com ClickHouse `23.3.7.5-alpine`. Com a app a correr,
+   copiar o histórico (7 minutos no ensaio) e confirmar que `events` e `events_v2` têm o
+   mesmo número de linhas antes de avançar:
+
+   ```bash
+   bin/plausible rpc 'Plausible.DataMigration.NumericIDs.run(interactive?: false)'
+   ```
+
+3. `ghcr.io/plausible/community-edition:v2.1.5` com ClickHouse `24.3.3.102-alpine`.
+   Retirar `db init-admin` do comando de arranque e definir `TOTP_VAULT_KEY`
    (`openssl rand -base64 32`).
-4. `v3.0.1` com ClickHouse 24.12 e `CLICKHOUSE_SKIP_USER_SETUP=1`.
-5. A nossa imagem v3.2.2.
+4. `v3.0.1` com ClickHouse `24.12-alpine` e `CLICKHOUSE_SKIP_USER_SETUP=1`.
+5. A nossa imagem v3.2.2 com ClickHouse `25.11.5.8-alpine`.
+
+Manter o `SECRET_KEY_BASE` atual: sem ele, as chaves de API das lojas deixam de funcionar.
+
+Os goals de sites já apagados são removidos. No fim, podem apagar-se no ClickHouse as
+tabelas `events`, `sessions` e `sessions_v2_tmp_versioned`, que já não são usadas.
 
 Durante os passos 2 a 4, `/api/v1/full/stats` não existe (são imagens oficiais): os
 relatórios das lojas falham até ao passo 5. A recolha de eventos funciona.

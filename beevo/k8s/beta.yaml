@@ -1,5 +1,5 @@
 # Ambiente de testes: https://analytics-beta.beevo.com
-# Instalar com beevo/k8s/deploy-beta.sh, que preenche __TAG__ e gera o Secret `plausible`.
+# Instalar com beevo/k8s/deploy-beta.sh, que preenche __TAG__ e __ALLOW_IPS__ e gera o Secret `plausible`.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -70,7 +70,7 @@ spec:
             httpGet: {path: /ping, port: http}
           resources:
             requests: {cpu: 200m, memory: 1Gi}
-            limits: {memory: 3Gi}
+            limits: {memory: 8Gi}
           volumeMounts:
             - {name: data, mountPath: /var/lib/clickhouse}
             - {name: config, mountPath: /etc/clickhouse-server/config.d/beta.xml, subPath: beta.xml}
@@ -81,7 +81,7 @@ spec:
     - metadata: {name: data}
       spec:
         accessModes: [ReadWriteOnce]
-        resources: {requests: {storage: 10Gi}}
+        resources: {requests: {storage: 40Gi}}
 ---
 apiVersion: v1
 kind: Service
@@ -202,6 +202,24 @@ spec:
         - podSelector:
             matchLabels: {app: plausible}
 ---
+# O beta tem dados de produção: não pode enviar emails (portas 25, 465 e 587).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: no-email
+  namespace: plausible-beta
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector: {}
+    - ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+        - {port: 80, protocol: TCP}
+        - {port: 443, protocol: TCP}
+---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -210,6 +228,7 @@ metadata:
   annotations:
     cert-manager.io/cluster-issuer: letsencrypt-prod
     nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/whitelist-source-range: "__ALLOW_IPS__"
 spec:
   ingressClassName: nginx
   rules:
