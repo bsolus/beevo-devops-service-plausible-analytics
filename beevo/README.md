@@ -37,6 +37,22 @@ alterações por cima. Só há conflitos em ficheiros que alterámos (hoje, o ro
 Não fazer push das tags `v*` do Plausible para este repositório: disparam o workflow
 que publica as imagens deles.
 
+## Imagem e ambiente de testes
+
+O workflow `.github/workflows/beevo-image.yml` constrói a imagem em cada push para
+`master` ou `update/**` e publica-a com uma tag fixa, `<versão>-<commit>`:
+
+    ghcr.io/bsolus/beevo-devops-service-plausible-analytics:v3.2.2-abc1234
+
+Para instalar ou atualizar https://analytics-beta.beevo.com (namespace `plausible-beta`)
+com a imagem do commit atual, ou com a tag indicada:
+
+```bash
+KUBECONFIG=~/.kube/beevo-workloads.yaml beevo/k8s/deploy-beta.sh [tag]
+```
+
+O namespace precisa do secret `ghcr-credentials` para descarregar a imagem.
+
 ## Passar a produção da versão de 2023 para a v3.2.2
 
 A base anterior era um commit de março de 2023, entre a v1.5.1 e a v2.0.0. **Não saltar
