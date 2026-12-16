@@ -1,16 +1,19 @@
 defmodule Plausible.Stats.CurrentVisitors do
   use Plausible.ClickhouseRepo
-  use Plausible.Stats.Fragments
+  use Plausible.Stats.SQL.Fragments
 
-  def current_visitors(site) do
+  @spec current_visitors(Plausible.Site.t(), Duration.duration()) :: non_neg_integer
+  def current_visitors(site, duration \\ Duration.new!(minute: -5)) do
     first_datetime =
       NaiveDateTime.utc_now()
-      |> Timex.shift(minutes: -5)
+      |> NaiveDateTime.shift(duration)
+      |> NaiveDateTime.truncate(:second)
 
     ClickhouseRepo.one(
-      from e in "events",
-        where: e.domain == ^site.domain,
+      from e in "events_v2",
+        where: ^Plausible.Sites.site_id_query_filter(site),
         where: e.timestamp >= ^first_datetime,
+        where: e.name != "engagement",
         select: uniq(e.user_id)
     )
   end

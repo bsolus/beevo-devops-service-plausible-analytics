@@ -1,34 +1,47 @@
 defmodule Plausible.Auth.ApiKey do
+  use Plausible
   use Ecto.Schema
   import Ecto.Changeset
 
+  @type t() :: %__MODULE__{}
+
   @required [:user_id, :name]
-  @optional [:key, :scopes, :hourly_request_limit]
+  @optional [:key, :scopes]
+
+  @hourly_request_limit on_ee(do: 600, else: 1_000_000)
+
   schema "api_keys" do
     field :name, :string
     field :scopes, {:array, :string}, default: ["stats:read:*"]
-    field :hourly_request_limit, :integer, default: 600
+
+    field :type, :string, virtual: true
 
     field :key, :string, virtual: true
     field :key_hash, :string
     field :key_prefix, :string
 
+    belongs_to :team, Plausible.Teams.Team
     belongs_to :user, Plausible.Auth.User
 
     timestamps()
   end
 
-  def changeset(schema, attrs \\ %{}) do
-    schema
+  def hourly_request_limit(), do: @hourly_request_limit
+
+  def changeset(struct, team, attrs) do
+    struct
     |> cast(attrs, @required ++ @optional)
     |> validate_required(@required)
-    |> generate_key()
+    |> maybe_put_key()
     |> process_key()
+    |> maybe_put_team(team)
+    |> unique_constraint(:key_hash, error_key: :key)
+    |> unique_constraint([:team_id, :user_id], error_key: :team)
   end
 
-  def update(schema, attrs \\ %{}) do
-    schema
-    |> cast(attrs, [:name, :user_id, :scopes, :hourly_request_limit])
+  def update(struct, attrs \\ %{}) do
+    struct
+    |> cast(attrs, [:name, :user_id, :scopes])
     |> validate_required([:user_id, :name])
   end
 
@@ -49,12 +62,18 @@ defmodule Plausible.Auth.ApiKey do
 
   def process_key(changeset), do: changeset
 
-  defp generate_key(changeset) do
-    if !changeset.changes[:key] do
-      key = :crypto.strong_rand_bytes(64) |> Base.url_encode64() |> binary_part(0, 64)
-      change(changeset, key: key)
-    else
+  defp maybe_put_team(changeset, nil), do: changeset
+
+  defp maybe_put_team(changeset, team) do
+    put_assoc(changeset, :team, team)
+  end
+
+  defp maybe_put_key(changeset) do
+    if get_change(changeset, :key) do
       changeset
+    else
+      key = :crypto.strong_rand_bytes(64) |> Base.url_encode64() |> binary_part(0, 64)
+      put_change(changeset, :key, key)
     end
   end
 

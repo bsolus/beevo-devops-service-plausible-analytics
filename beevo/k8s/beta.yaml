@@ -1,0 +1,244 @@
+# Ambiente de testes: https://analytics-beta.beevo.com
+# Instalar com beevo/k8s/deploy-beta.sh, que preenche __TAG__ e __ALLOW_IPS__ e gera o Secret `plausible`.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: plausible-beta
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: clickhouse
+  namespace: plausible-beta
+data:
+  beta.xml: |
+    <clickhouse>
+      <listen_host>0.0.0.0</listen_host>
+      <logger><level>warning</level><console>true</console></logger>
+      <mark_cache_size>268435456</mark_cache_size>
+      <query_log remove="1"/>
+      <query_thread_log remove="1"/>
+      <query_views_log remove="1"/>
+      <query_metric_log remove="1"/>
+      <text_log remove="1"/>
+      <trace_log remove="1"/>
+      <metric_log remove="1"/>
+      <asynchronous_metric_log remove="1"/>
+      <latency_log remove="1"/>
+      <processors_profile_log remove="1"/>
+      <part_log remove="1"/>
+    </clickhouse>
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: clickhouse
+  namespace: plausible-beta
+spec:
+  clusterIP: None
+  selector: {app: clickhouse}
+  ports:
+    - {name: http, port: 8123}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: clickhouse
+  namespace: plausible-beta
+spec:
+  serviceName: clickhouse
+  replicas: 1
+  selector:
+    matchLabels: {app: clickhouse}
+  template:
+    metadata:
+      labels: {app: clickhouse}
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      securityContext: {fsGroup: 101}
+      containers:
+        - name: clickhouse
+          image: clickhouse/clickhouse-server:25.11.5.8-alpine
+          env:
+            - {name: CLICKHOUSE_USER, value: plausible}
+            - name: CLICKHOUSE_PASSWORD
+              valueFrom: {secretKeyRef: {name: plausible, key: CLICKHOUSE_PASSWORD}}
+          ports:
+            - {name: http, containerPort: 8123}
+          readinessProbe:
+            httpGet: {path: /ping, port: http}
+          resources:
+            requests: {cpu: 200m, memory: 1Gi}
+            limits: {memory: 8Gi}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/clickhouse}
+            - {name: config, mountPath: /etc/clickhouse-server/config.d/beta.xml, subPath: beta.xml}
+      volumes:
+        - name: config
+          configMap: {name: clickhouse}
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: {requests: {storage: 40Gi}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: plausible-beta
+spec:
+  clusterIP: None
+  selector: {app: postgres}
+  ports:
+    - {name: postgres, port: 5432}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: plausible-beta
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels: {app: postgres}
+  template:
+    metadata:
+      labels: {app: postgres}
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      containers:
+        - name: postgres
+          image: postgres:18-alpine
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom: {secretKeyRef: {name: plausible, key: POSTGRES_PASSWORD}}
+          ports:
+            - {name: postgres, containerPort: 5432}
+          readinessProbe:
+            exec: {command: [pg_isready, -U, postgres, -h, 127.0.0.1]}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 1Gi}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql}
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: {requests: {storage: 2Gi}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: plausible
+  namespace: plausible-beta
+spec:
+  selector: {app: plausible}
+  ports:
+    - {name: http, port: 80, targetPort: http}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: plausible
+  namespace: plausible-beta
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: plausible}
+  template:
+    metadata:
+      labels: {app: plausible}
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      initContainers:
+        - name: migrate
+          image: &image ghcr.io/bsolus/beevo-devops-service-plausible-analytics:__TAG__
+          command: [sh, -c, "/app/createdb.sh && /app/migrate.sh"]
+          env: &env
+            - {name: BASE_URL, value: "https://analytics-beta.beevo.com"}
+            - {name: HTTP_PORT, value: "8000"}
+            - {name: DISABLE_REGISTRATION, value: invite_only}
+          envFrom: &envFrom
+            - secretRef: {name: plausible}
+          resources: &resources
+            requests: {cpu: 200m, memory: 512Mi}
+            limits: {memory: 2Gi}
+      containers:
+        - name: plausible
+          image: *image
+          env: *env
+          envFrom: *envFrom
+          resources: *resources
+          ports:
+            - {name: http, containerPort: 8000}
+          startupProbe:
+            httpGet: {path: /api/system/health/ready, port: http}
+            failureThreshold: 60
+            periodSeconds: 5
+          readinessProbe:
+            httpGet: {path: /api/system/health/ready, port: http}
+            timeoutSeconds: 5
+---
+# As bases de dados só aceitam ligações do Plausible.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: databases
+  namespace: plausible-beta
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app, operator: In, values: [clickhouse, postgres]}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: plausible}
+---
+# O beta tem dados de produção: não pode enviar emails (portas 25, 465 e 587).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: no-email
+  namespace: plausible-beta
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector: {}
+    - ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+        - {port: 80, protocol: TCP}
+        - {port: 443, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: plausible
+  namespace: plausible-beta
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/whitelist-source-range: "__ALLOW_IPS__"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: analytics-beta.beevo.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: {name: plausible, port: {name: http}}
+  tls:
+    - hosts: [analytics-beta.beevo.com]
+      secretName: plausible-tls

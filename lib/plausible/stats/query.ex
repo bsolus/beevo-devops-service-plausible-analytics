@@ -1,349 +1,225 @@
 defmodule Plausible.Stats.Query do
-  defstruct date_range: nil,
+  use Plausible
+
+  defstruct utc_time_range: nil,
+            comparison_utc_time_range: nil,
             interval: nil,
-            period: nil,
-            filters: %{},
+            input_date_range: nil,
+            dimensions: [],
+            filters: [],
             sample_threshold: 20_000_000,
-            include_imported: false
+            imports_exist: false,
+            imports_in_range: [],
+            include_imported: false,
+            skip_imported_reason: nil,
+            now: nil,
+            metrics: [],
+            order_by: nil,
+            timezone: nil,
+            legacy_breakdown: false,
+            preloaded_goals: [],
+            include: Plausible.Stats.ApiQueryParser.default_include(),
+            debug_metadata: %{},
+            pagination: nil,
+            # Revenue metric specific metadata
+            revenue_currencies: %{},
+            revenue_warning: nil,
+            remove_unavailable_revenue_metrics: false,
+            site_id: nil,
+            consolidated_site_ids: nil,
+            site_native_stats_start_at: nil,
+            # Contains information to determine how to combine legacy and new time on page metrics
+            time_on_page_data: %{},
+            sql_join_type: :left,
+            smear_session_metrics: false
 
-  @default_sample_threshold 20_000_000
   require OpenTelemetry.Tracer, as: Tracer
-  alias Plausible.Stats.{FilterParser, Interval}
 
-  def shift_back(%__MODULE__{period: "year"} = query, site) do
-    # Querying current year to date
-    {new_first, new_last} =
-      if Timex.compare(Timex.now(site.timezone), query.date_range.first, :year) == 0 do
-        diff =
-          Timex.diff(
-            Timex.beginning_of_year(Timex.now(site.timezone)),
-            Timex.now(site.timezone),
-            :days
-          ) - 1
+  alias Plausible.Stats.{
+    DateTimeRange,
+    Imported,
+    Legacy,
+    Comparisons,
+    ApiQueryParser,
+    ParsedQueryParams,
+    QueryBuilder,
+    QueryError
+  }
 
-        {query.date_range.first |> Timex.shift(days: diff),
-         Timex.now(site.timezone) |> Timex.to_date() |> Timex.shift(days: diff)}
-      else
-        diff = Timex.diff(query.date_range.first, query.date_range.last, :days) - 1
+  @type t :: %__MODULE__{}
 
-        {query.date_range.first |> Timex.shift(days: diff),
-         query.date_range.last |> Timex.shift(days: diff)}
-      end
-
-    Map.put(query, :date_range, Date.range(new_first, new_last))
+  def parse_and_build(
+        %Plausible.Site{domain: domain} = site,
+        %{"site_id" => domain} = params,
+        debug_metadata \\ %{}
+      ) do
+    with {:ok, %ParsedQueryParams{} = parsed_query_params} <-
+           ApiQueryParser.parse(params) do
+      QueryBuilder.build(site, parsed_query_params, debug_metadata)
+    end
   end
 
-  def shift_back(%__MODULE__{period: "month"} = query, site) do
-    # Querying current month to date
-    {new_first, new_last} =
-      if Timex.compare(Timex.now(site.timezone), query.date_range.first, :month) == 0 do
-        diff =
-          Timex.diff(
-            Timex.beginning_of_month(Timex.now(site.timezone)),
-            Timex.now(site.timezone),
-            :days
-          ) - 1
+  def parse_and_build!(site, params, debug_metadata \\ %{}) do
+    case parse_and_build(site, params, debug_metadata) do
+      {:ok, query} ->
+        query
 
-        {query.date_range.first |> Timex.shift(days: diff),
-         Timex.now(site.timezone) |> Timex.to_date() |> Timex.shift(days: diff)}
-      else
-        diff = Timex.diff(query.date_range.first, query.date_range.last, :days) - 1
-
-        {query.date_range.first |> Timex.shift(days: diff),
-         query.date_range.last |> Timex.shift(days: diff)}
-      end
-
-    Map.put(query, :date_range, Date.range(new_first, new_last))
+      {:error, %QueryError{message: message}} ->
+        raise "Failed to build query: #{inspect(message)}"
+    end
   end
 
-  def shift_back(query, _site) do
-    diff = Timex.diff(query.date_range.first, query.date_range.last, :days) - 1
-    new_first = query.date_range.first |> Timex.shift(days: diff)
-    new_last = query.date_range.last |> Timex.shift(days: diff)
-    Map.put(query, :date_range, Date.range(new_first, new_last))
+  @doc """
+  Builds query from old-style stats APIv1 params. New code should use `Query.parse_and_build`
+  or `QueryBuilder.build` with already parsed params.
+  """
+  def from(site, params, debug_metadata \\ %{}, now \\ nil) do
+    Legacy.QueryBuilder.from(site, params, debug_metadata, now)
   end
 
-  def from(site, %{"period" => "realtime"} = params) do
-    date = today(site.timezone)
+  def date_range(query, options \\ []) do
+    date_range = DateTimeRange.to_date_range(query.utc_time_range, query.timezone)
 
-    %__MODULE__{
-      period: "realtime",
-      interval: params["interval"] || Interval.default_for_period(params["period"]),
-      date_range: Date.range(date, date),
-      filters: FilterParser.parse_filters(params["filters"]),
-      sample_threshold: Map.get(params, "sample_threshold", @default_sample_threshold),
-      include_imported: false
-    }
+    if Keyword.get(options, :trim_trailing) do
+      today = query.now |> DateTime.shift_zone!(query.timezone) |> DateTime.to_date()
+
+      Date.range(
+        date_range.first,
+        clamp(today, date_range)
+      )
+    else
+      date_range
+    end
   end
 
-  def from(site, %{"period" => "day"} = params) do
-    date = parse_single_date(site.timezone, params)
-
-    %__MODULE__{
-      period: "day",
-      date_range: Date.range(date, date),
-      interval: params["interval"] || Interval.default_for_period(params["period"]),
-      filters: FilterParser.parse_filters(params["filters"]),
-      sample_threshold: Map.get(params, "sample_threshold", @default_sample_threshold)
-    }
-    |> maybe_include_imported(site, params)
-  end
-
-  def from(site, %{"period" => "7d"} = params) do
-    end_date = parse_single_date(site.timezone, params)
-    start_date = end_date |> Timex.shift(days: -6)
-
-    %__MODULE__{
-      period: "7d",
-      date_range: Date.range(start_date, end_date),
-      interval: params["interval"] || Interval.default_for_period(params["period"]),
-      filters: FilterParser.parse_filters(params["filters"]),
-      sample_threshold: Map.get(params, "sample_threshold", @default_sample_threshold)
-    }
-    |> maybe_include_imported(site, params)
-  end
-
-  def from(site, %{"period" => "30d"} = params) do
-    end_date = parse_single_date(site.timezone, params)
-    start_date = end_date |> Timex.shift(days: -30)
-
-    %__MODULE__{
-      period: "30d",
-      date_range: Date.range(start_date, end_date),
-      interval: params["interval"] || Interval.default_for_period(params["period"]),
-      filters: FilterParser.parse_filters(params["filters"]),
-      sample_threshold: Map.get(params, "sample_threshold", @default_sample_threshold)
-    }
-    |> maybe_include_imported(site, params)
-  end
-
-  def from(site, %{"period" => "month"} = params) do
-    date = parse_single_date(site.timezone, params)
-
-    start_date = Timex.beginning_of_month(date)
-    end_date = Timex.end_of_month(date)
-
-    %__MODULE__{
-      period: "month",
-      date_range: Date.range(start_date, end_date),
-      interval: params["interval"] || Interval.default_for_period(params["period"]),
-      filters: FilterParser.parse_filters(params["filters"]),
-      sample_threshold: Map.get(params, "sample_threshold", @default_sample_threshold)
-    }
-    |> maybe_include_imported(site, params)
-  end
-
-  def from(site, %{"period" => "6mo"} = params) do
-    end_date =
-      parse_single_date(site.timezone, params)
-      |> Timex.end_of_month()
-
-    start_date =
-      Timex.shift(end_date, months: -5)
-      |> Timex.beginning_of_month()
-
-    %__MODULE__{
-      period: "6mo",
-      date_range: Date.range(start_date, end_date),
-      interval: params["interval"] || Interval.default_for_period(params["period"]),
-      filters: FilterParser.parse_filters(params["filters"]),
-      sample_threshold: Map.get(params, "sample_threshold", @default_sample_threshold)
-    }
-    |> maybe_include_imported(site, params)
-  end
-
-  def from(site, %{"period" => "12mo"} = params) do
-    end_date =
-      parse_single_date(site.timezone, params)
-      |> Timex.end_of_month()
-
-    start_date =
-      Timex.shift(end_date, months: -11)
-      |> Timex.beginning_of_month()
-
-    %__MODULE__{
-      period: "12mo",
-      date_range: Date.range(start_date, end_date),
-      interval: params["interval"] || Interval.default_for_period(params["period"]),
-      filters: FilterParser.parse_filters(params["filters"]),
-      sample_threshold: Map.get(params, "sample_threshold", @default_sample_threshold)
-    }
-    |> maybe_include_imported(site, params)
-  end
-
-  def from(site, %{"period" => "year"} = params) do
-    end_date =
-      parse_single_date(site.timezone, params)
-      |> Timex.end_of_year()
-
-    start_date = Timex.beginning_of_year(end_date)
-
-    %__MODULE__{
-      period: "year",
-      date_range: Date.range(start_date, end_date),
-      interval: params["interval"] || Interval.default_for_period(params["period"]),
-      filters: FilterParser.parse_filters(params["filters"]),
-      sample_threshold: Map.get(params, "sample_threshold", @default_sample_threshold)
-    }
-    |> maybe_include_imported(site, params)
-  end
-
-  def from(site, %{"period" => "all"} = params) do
-    now = today(site.timezone)
-    start_date = Plausible.Site.local_start_date(site) || now
-
+  defp clamp(date, date_range) do
     cond do
-      Timex.diff(now, start_date, :months) > 0 ->
-        from(
-          site,
-          Map.merge(params, %{
-            "period" => "custom",
-            "from" => Date.to_iso8601(start_date),
-            "to" => Date.to_iso8601(now),
-            "interval" => params["interval"] || "month"
-          })
-        )
-        |> Map.put(:period, "all")
+      date in date_range -> date
+      Date.before?(date, date_range.first) -> date_range.first
+      Date.after?(date, date_range.last) -> date_range.last
+    end
+  end
 
-      Timex.diff(now, start_date, :days) > 0 ->
-        from(
-          site,
-          Map.merge(params, %{
-            "period" => "custom",
-            "from" => Date.to_iso8601(start_date),
-            "to" => Date.to_iso8601(now),
-            "interval" => params["interval"] || "date"
-          })
+  def set(query, keywords) do
+    new_query = struct!(query, keywords)
+
+    if Keyword.has_key?(keywords, :include_imported) do
+      new_query
+    else
+      refresh_imported_opts(new_query)
+    end
+  end
+
+  def set_include(query, key, value) do
+    struct!(query, include: struct!(query.include, [{key, value}]))
+  end
+
+  def add_filter(query, filter) do
+    query
+    |> struct!(filters: query.filters ++ [filter])
+    |> refresh_imported_opts()
+  end
+
+  @doc """
+  Removes top level filters matching any of passed prefix from the query.
+
+  Note that this doesn't handle cases with AND/OR/NOT and as such is discouraged
+  from use.
+  """
+  def remove_top_level_filters(query, prefixes) do
+    new_filters =
+      Enum.reject(query.filters, fn [_, dimension_or_filter_tree | _rest] ->
+        is_binary(dimension_or_filter_tree) and
+          Enum.any?(prefixes, &String.starts_with?(dimension_or_filter_tree, &1))
+      end)
+
+    query
+    |> struct!(filters: new_filters)
+    |> refresh_imported_opts()
+  end
+
+  defp refresh_imported_opts(query) do
+    put_imported_opts(query, nil)
+  end
+
+  def put_imported_opts(query, site) do
+    requested? = query.include.imports
+
+    query =
+      if site do
+        struct!(query,
+          imports_exist: Plausible.Imported.any_completed_imports?(site),
+          imports_in_range: get_imports_in_range(site, query)
         )
-        |> Map.put(:period, "all")
+      else
+        query
+      end
+
+    skip_imported_reason = get_skip_imported_reason(query)
+
+    struct!(query,
+      include_imported: requested? and is_nil(skip_imported_reason),
+      skip_imported_reason: skip_imported_reason
+    )
+  end
+
+  defp get_imports_in_range(_site, %__MODULE__{input_date_range: period})
+       when period in [:realtime, :realtime_30m] do
+    []
+  end
+
+  defp get_imports_in_range(site, query) do
+    in_range = Plausible.Imported.completed_imports_in_query_range(site, query)
+
+    in_comparison_range =
+      if query.include.compare do
+        comparison_query = Comparisons.get_comparison_query(query)
+        Plausible.Imported.completed_imports_in_query_range(site, comparison_query)
+      else
+        []
+      end
+
+    in_comparison_range ++ in_range
+  end
+
+  @spec get_skip_imported_reason(t()) ::
+          nil | :no_imported_data | :out_of_range | :unsupported_query
+  def get_skip_imported_reason(query) do
+    cond do
+      not query.imports_exist ->
+        :no_imported_data
+
+      query.imports_in_range == [] ->
+        :out_of_range
+
+      "time:minute" in query.dimensions or "time:hour" in query.dimensions ->
+        :unsupported_interval
+
+      not Imported.schema_supports_query?(query) ->
+        :unsupported_query
 
       true ->
-        from(site, Map.merge(params, %{"period" => "day", "date" => "today"}))
-        |> Map.put(:period, "all")
+        nil
     end
   end
 
-  def from(site, %{"period" => "custom", "from" => from, "to" => to} = params) do
-    new_params =
-      params
-      |> Map.delete("from")
-      |> Map.delete("to")
-      |> Map.put("date", Enum.join([from, to], ","))
+  @spec trace(%__MODULE__{}, [atom()]) :: %__MODULE__{}
+  def trace(%__MODULE__{} = query, metrics) do
+    filter_dimensions =
+      query.filters
+      |> Plausible.Stats.Filters.dimensions_used_in_filters()
+      |> Enum.sort()
+      |> Enum.uniq()
+      |> Enum.join(";")
 
-    from(site, new_params)
-  end
+    metrics = metrics |> Enum.sort() |> Enum.join(";")
 
-  def from(site, %{"period" => "custom", "date" => date} = params) do
-    [from, to] = String.split(date, ",")
-    from_date = Date.from_iso8601!(String.trim(from))
-    to_date = Date.from_iso8601!(String.trim(to))
-
-    %__MODULE__{
-      period: "custom",
-      date_range: Date.range(from_date, to_date),
-      interval: params["interval"] || Interval.default_for_period(params["period"]),
-      filters: FilterParser.parse_filters(params["filters"]),
-      sample_threshold: Map.get(params, "sample_threshold", @default_sample_threshold)
-    }
-    |> maybe_include_imported(site, params)
-  end
-
-  def from(tz, params) do
-    __MODULE__.from(tz, Map.merge(params, %{"period" => "30d"}))
-  end
-
-  def put_filter(query, key, val) do
-    %__MODULE__{
-      query
-      | filters: Map.put(query.filters, key, val)
-    }
-  end
-
-  def treat_page_filter_as_entry_page(%__MODULE__{filters: %{"visit:entry_page" => _}} = q), do: q
-
-  def treat_page_filter_as_entry_page(%__MODULE__{filters: %{"event:page" => f}} = q) do
-    q
-    |> put_filter("visit:entry_page", f)
-    |> put_filter("event:page", nil)
-  end
-
-  def treat_page_filter_as_entry_page(q), do: q
-
-  def treat_prop_filter_as_entry_prop(%__MODULE__{filters: filters} = q) do
-    prop_filter = get_filter_by_prefix(q, "event:props:")
-
-    case {filters["event:goal"], prop_filter} do
-      {nil, {"event:props:" <> prop, filter_value}} ->
-        q
-        |> remove_event_filters([:props])
-        |> put_filter("visit:entry_props:" <> prop, filter_value)
-
-      _ ->
-        q
-    end
-  end
-
-  def remove_event_filters(query, opts) do
-    new_filters =
-      Enum.filter(query.filters, fn {filter_key, _} ->
-        cond do
-          :page in opts && filter_key == "event:page" -> false
-          :goal in opts && filter_key == "event:goal" -> false
-          :props in opts && filter_key && String.starts_with?(filter_key, "event:props:") -> false
-          true -> true
-        end
-      end)
-      |> Enum.into(%{})
-
-    %__MODULE__{query | filters: new_filters}
-  end
-
-  def has_event_filters?(query) do
-    Enum.any?(query.filters, fn
-      {"event:" <> _, _} -> true
-      _ -> false
-    end)
-  end
-
-  def get_filter_by_prefix(query, prefix) do
-    Enum.find(query.filters, fn {prop, _value} ->
-      String.starts_with?(prop, prefix)
-    end)
-  end
-
-  defp today(tz) do
-    Timex.now(tz) |> Timex.to_date()
-  end
-
-  defp parse_single_date(tz, params) do
-    case params["date"] do
-      "today" -> Timex.now(tz) |> Timex.to_date()
-      date when is_binary(date) -> Date.from_iso8601!(date)
-      _ -> Timex.now(tz) |> Timex.to_date()
-    end
-  end
-
-  defp maybe_include_imported(query, site, params) do
-    imported_data_requested = params["with_imported"] == "true"
-    has_imported_data = site.imported_data && site.imported_data.status == "ok"
-
-    date_range_overlaps =
-      has_imported_data && !Timex.after?(query.date_range.first, site.imported_data.end_date)
-
-    no_filters_applied = Enum.empty?(query.filters)
-
-    include_imported =
-      imported_data_requested && has_imported_data && date_range_overlaps && no_filters_applied
-
-    %{query | include_imported: !!include_imported}
-  end
-
-  @spec trace(%__MODULE__{}) :: %__MODULE__{}
-  def trace(%__MODULE__{} = query) do
     Tracer.set_attributes([
       {"plausible.query.interval", query.interval},
-      {"plausible.query.period", query.period},
-      {"plausible.query.include_imported", query.include_imported}
+      {"plausible.query.dimensions", query.dimensions |> Enum.join(";")},
+      {"plausible.query.include_imported", query.include_imported},
+      {"plausible.query.filter_keys", filter_dimensions},
+      {"plausible.query.metrics", metrics}
     ])
 
     query

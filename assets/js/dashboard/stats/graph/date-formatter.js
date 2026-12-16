@@ -1,27 +1,11 @@
-import { parseUTCDate, formatMonthYYYY, formatDay, formatDayShort } from '../../util/date'
+import { parseUTCDate, formatMonthYYYY, formatDayShort } from '../../util/date'
 
-const browserDateFormat = Intl.DateTimeFormat(navigator.language, { hour: 'numeric' })
+const browserDateFormat = Intl.DateTimeFormat(navigator.language, {
+  hour: 'numeric'
+})
 
 const is12HourClock = function () {
   return browserDateFormat.resolvedOptions().hour12
-}
-
-const parseISODate = function (isoDate) {
-  const date = parseUTCDate(isoDate)
-  const minutes = date.getMinutes();
-  const year = date.getFullYear()
-  return { date, minutes, year }
-}
-
-const getYearString = (options, year) => options.shouldShowYear ? ` ${year}` : ''
-
-const formatHours = function (isoDate) {
-  const monthIndex = 1
-  const dateParts = isoDate.split(/[^0-9]/);
-  dateParts[monthIndex] = dateParts[monthIndex] - 1
-
-  const localDate = new Date(...dateParts)
-  return browserDateFormat.format(localDate)
 }
 
 const monthIntervalFormatter = {
@@ -30,30 +14,28 @@ const monthIntervalFormatter = {
     return options.isBucketPartial ? `Partial of ${formatted}` : formatted
   },
   short(isoDate, _options) {
-    const { date } = parseISODate(isoDate)
-    return formatMonthYYYY(date)
+    return formatMonthYYYY(parseUTCDate(isoDate))
   }
 }
 
 const weekIntervalFormatter = {
   long(isoDate, options) {
     const formatted = this.short(isoDate, options)
-    return options.isBucketPartial ? `Partial week of ${formatted}` : `Week of ${formatted}`
+    return options.isBucketPartial
+      ? `Partial week of ${formatted}`
+      : `Week of ${formatted}`
   },
   short(isoDate, options) {
-    const { date, year } = parseISODate(isoDate)
-    return `${formatDayShort(date)}${getYearString(options, year)}`
+    return formatDayShort(parseUTCDate(isoDate), options.shouldShowYear)
   }
 }
 
-const dateIntervalFormatter = {
+const dayIntervalFormatter = {
   long(isoDate, _options) {
-    const { date } = parseISODate(isoDate)
-    return formatDay(date)
+    return parseUTCDate(isoDate).format('ddd, D MMM')
   },
   short(isoDate, options) {
-    const { date, year } = parseISODate(isoDate)
-    return `${formatDayShort(date)}${getYearString(options, year)}`
+    return formatDayShort(parseUTCDate(isoDate), options.shouldShowYear)
   }
 }
 
@@ -62,12 +44,10 @@ const hourIntervalFormatter = {
     return this.short(isoDate, options)
   },
   short(isoDate, _options) {
-    const formatted = formatHours(isoDate)
-
     if (is12HourClock()) {
-      return formatted.replace(' ', '').toLowerCase()
+      return parseUTCDate(isoDate).format('ha')
     } else {
-      return formatted.replace(/[^0-9]/g, '').concat(":00")
+      return parseUTCDate(isoDate).format('HH:mm')
     }
   }
 }
@@ -84,12 +64,10 @@ const minuteIntervalFormatter = {
   short(isoDate, options) {
     if (options.period === 'realtime') return isoDate + 'm'
 
-    const { minutes } = parseISODate(isoDate)
-    const formatted = formatHours(isoDate)
     if (is12HourClock()) {
-      return formatted.replace(' ', ':' + (minutes < 10 ? `0${minutes}` : minutes)).toLowerCase()
+      return parseUTCDate(isoDate).format('h:mma')
     } else {
-      return formatted.replace(/[^0-9]/g, '').concat(":" + (minutes < 10 ? `0${minutes}` : minutes))
+      return parseUTCDate(isoDate).format('HH:mm')
     }
   }
 }
@@ -100,7 +78,7 @@ const minuteIntervalFormatter = {
 const factory = {
   month: monthIntervalFormatter,
   week: weekIntervalFormatter,
-  date: dateIntervalFormatter,
+  day: dayIntervalFormatter,
   hour: hourIntervalFormatter,
   minute: minuteIntervalFormatter
 }
@@ -124,9 +102,20 @@ const factory = {
  * @param {boolean} config.shouldShowYear - Should the year be appended to the date?
  * Defaults to false. Rendering year string is a newer opt-in feature to be enabled where needed.
  */
-export default function dateFormatter({ interval, longForm, period, isPeriodFull, shouldShowYear = false }) {
+export default function dateFormatter({
+  interval,
+  longForm,
+  period,
+  isPeriodFull,
+  shouldShowYear = false
+}) {
   const displayMode = longForm ? 'long' : 'short'
-  const options = { period: period, interval: interval, isBucketPartial: !isPeriodFull, shouldShowYear }
+  const options = {
+    period: period,
+    interval: interval,
+    isBucketPartial: !isPeriodFull,
+    shouldShowYear
+  }
   return function (isoDate, _index, _ticks) {
     return factory[interval][displayMode](isoDate, options)
   }
