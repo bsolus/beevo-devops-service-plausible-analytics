@@ -157,8 +157,6 @@ spec:
     spec:
       enableServiceLinks: false
       automountServiceAccountToken: false
-      imagePullSecrets:
-        - name: ghcr-credentials
       initContainers:
         - name: migrate
           image: &image ghcr.io/bsolus/beevo-devops-service-plausible-analytics:__TAG__

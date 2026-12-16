@@ -51,7 +51,7 @@ com a imagem do commit atual, ou com a tag indicada:
 KUBECONFIG=~/.kube/beevo-workloads.yaml beevo/k8s/deploy-beta.sh [tag]
 ```
 
-O namespace precisa do secret `ghcr-credentials` para descarregar a imagem.
+A imagem é pública, como o repositório: não é preciso nenhum secret para a descarregar.
 
 ## Passar a produção da versão de 2023 para a v3.2.2
 
